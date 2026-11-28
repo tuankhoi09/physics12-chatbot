@@ -1,0 +1,713 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Mô phỏng định luật Boyle</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: 3D bench + P–V chart on the left, instrument panel on the right; stacked on phones.
+   One deliberate dark look (a lab instrument), so every color below is explicit. */
+:root{
+  --bg:#0a1016; --panel:#101a23; --panel2:#15232f; --line:#223545; --fg:#dce8ef; --mute:#8aa0b0;
+  --accent:#3fb2ff; --warm:#ffb347; --ok:#4fe0a0;
+  --display:'Space Grotesk',system-ui,sans-serif; --body:'Inter',system-ui,sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 28px}
+.wrap{max-width:1480px;margin:0 auto}
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px 16px;margin-bottom:14px}
+h1{font:600 clamp(22px,3.4vw,30px)/1.1 var(--display);margin:0;letter-spacing:-.01em;text-wrap:balance}
+.top p{margin:4px 0 0;color:var(--mute);max-width:62ch}
+.chip{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ok);
+  border:1px solid color-mix(in srgb,var(--ok) 40%,var(--line));padding:7px 10px;border-radius:6px}
+
+.app{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) 372px;grid-template-areas:"view aside" "chart aside";align-items:start}
+.view{grid-area:view;position:relative;height:clamp(330px,58vh,640px);border:1px solid var(--line);border-radius:10px;overflow:hidden;
+  background:radial-gradient(120% 90% at 50% 0%,#17293a 0%,#0c141c 62%,#091017 100%);touch-action:none}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
+.tag{position:absolute;left:0;top:0;pointer-events:none;font:500 9px/1.3 var(--mono);color:var(--fg);white-space:nowrap;
+  padding:2px 4px;border-radius:3px;background:rgba(10,16,22,.72);border:1px solid var(--line);transform:translate(-50%,-100%)}
+.tag b{color:var(--accent);font-weight:600}
+.hint{position:absolute;left:12px;bottom:12px;max-width:calc(100% - 140px);font-size:12px;color:var(--mute);
+  background:rgba(10,16,22,.72);border:1px solid var(--line);border-radius:6px;padding:7px 10px;transition:opacity .4s}
+.hint.gone{opacity:0;pointer-events:none}
+.viewbtn{position:absolute;right:12px;bottom:12px}
+.fallback{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--mute)}
+
+.aside{grid-area:aside;display:grid;gap:12px;position:sticky;top:12px;min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+.card h2{font:600 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mute);margin:0 0 12px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.tile .k{display:flex;align-items:center;gap:7px;font:500 11px/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}
+.tile .k i{width:7px;height:7px;border-radius:50%;background:var(--c,var(--mute))}
+.tile .v{font:500 clamp(24px,5vw,30px)/1.1 var(--mono);margin-top:10px;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.tile .u{font:400 12px/1.2 var(--mono);color:var(--mute);margin-top:4px;font-variant-numeric:tabular-nums}
+.tile.p{--c:var(--warm)} .tile.p .v{color:var(--warm)}
+.tile.vv{--c:var(--accent)} .tile.vv .v{color:var(--accent)}
+.tile.t{--c:#9bb0be} .tile.n{--c:#9bb0be}
+.rows{display:grid;gap:8px;font:400 12.5px/1.3 var(--mono);font-variant-numeric:tabular-nums}
+.rows div{display:flex;justify-content:space-between;gap:12px}
+.rows span:first-child{color:var(--mute)}
+
+.ctl label{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-weight:500;margin-bottom:8px}
+.ctl output{font:500 13px/1 var(--mono);color:var(--accent);font-variant-numeric:tabular-nums}
+.ends{display:flex;justify-content:space-between;font:400 11px/1 var(--mono);color:var(--mute);margin-top:6px;letter-spacing:.04em;text-transform:uppercase}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--p,50%),var(--line) var(--p,50%))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:var(--line)}
+input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;margin-top:-8px;background:#e9f4fb;border:3px solid var(--accent);box-shadow:0 1px 6px rgba(0,0,0,.5)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#e9f4fb;border:3px solid var(--accent)}
+details{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;color:var(--mute);font-weight:500;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"+ ";font-family:var(--mono)} details[open] summary::before{content:"– "}
+details .ctl{margin-top:12px}
+
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{font:500 13px/1 var(--body);color:var(--fg);background:var(--panel2);border:1px solid var(--line);border-radius:8px;
+  min-height:42px;padding:0 12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:border-color .15s,background .15s}
+.btn:hover{border-color:#34536b} .btn:disabled{opacity:.4;cursor:default}
+.btn:focus-visible,summary:focus-visible,input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#04121c;font-weight:600}
+.btn[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--panel2));color:#fff}
+.speed{grid-column:1/-1;display:grid;grid-template-columns:42px 1fr 42px;gap:8px;align-items:center}
+.speed .val{text-align:center;font:500 13px/1 var(--mono);color:var(--mute)}
+.speed .val b{color:var(--fg)}
+.formula{font:400 13px/1.7 var(--mono);font-variant-numeric:tabular-nums}
+.formula .big{font:500 20px/1.3 var(--display);color:var(--fg);margin-bottom:8px;letter-spacing:.01em}
+.formula .eq{color:var(--mute)} .formula .eq b{color:var(--warm);font-weight:500}
+.formula p{margin:8px 0 0;color:var(--mute);font-family:var(--body);font-size:12.5px;line-height:1.5}
+
+.chart{grid-area:chart}
+.chart .plot{height:clamp(230px,34vh,320px)}
+.chart canvas{width:100%;height:100%;display:block}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font:400 11.5px/1 var(--mono);color:var(--mute)}
+.legend i{display:inline-block;width:14px;height:0;border-top:2px solid var(--accent);vertical-align:middle;margin-right:6px}
+.legend i.pt{width:8px;height:8px;border:0;border-radius:50%;background:var(--warm)}
+.legend i.ref{width:8px;height:8px;border:2px solid var(--mute);border-radius:50%}
+
+@media (max-width:980px){
+  .app{grid-template-columns:minmax(0,1fr);grid-template-areas:"view" "aside" "chart"}
+  .aside{position:static}
+  .view{height:clamp(300px,52vh,480px)}
+  .hint{max-width:calc(100% - 24px);bottom:56px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ===== Toàn màn hình: mô hình phủ kín, HUD áp suất / thể tích nằm trong màn hình ===== */
+html,body{height:100%;min-height:100vh;overflow:hidden}
+body{padding:0!important}
+.wrap{max-width:none;margin:0;height:100%;position:relative}
+.top{position:absolute;left:12px;top:10px;z-index:5;margin:0;pointer-events:none;max-width:calc(100% - 24px)}
+.top p{display:none}
+.top h1{font-size:clamp(16px,2.4vw,22px);text-shadow:0 1px 6px #000}
+.chip{background:rgba(10,16,22,.72);font-size:10px;padding:5px 8px}
+.app{display:block;height:100%}
+.view{position:fixed;left:0;top:0;width:100%;height:100vh;height:100dvh;border:0;border-radius:0}
+.hint{bottom:12px;left:12px;max-width:min(520px,calc(100% - 24px))}
+.viewbtn{position:fixed;right:200px;bottom:12px;z-index:8}
+.hud{position:absolute;left:12px;top:64px;z-index:6;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:min(330px,calc(100% - 24px));pointer-events:none}
+.hud .tile{background:rgba(16,26,35,.82);backdrop-filter:blur(4px);padding:8px 10px}
+.hud .tile .v{font-size:clamp(20px,4.5vw,28px);margin-top:6px}
+.hud .tile .u{font-size:10.5px}
+.hud .pv{grid-column:1/-1;background:rgba(16,26,35,.82);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font:500 12px/1.4 var(--mono);color:var(--fg);font-variant-numeric:tabular-nums}
+.hud .pv b{color:var(--warm);font-weight:500}
+.aside{position:fixed;right:12px;top:12px;bottom:60px;width:min(340px,calc(100% - 24px));overflow:auto;z-index:7;align-content:start;grid-auto-rows:min-content;transition:transform .25s}
+.aside .tiles{display:none}
+.aside .card{background:rgba(16,26,35,.92)}
+.aside.collapsed{transform:translateX(calc(100% + 24px))}
+.panelbtn{position:fixed;right:12px;bottom:12px;z-index:8}
+.chart{position:fixed;right:12px;top:12px;z-index:8;width:min(250px,calc(100% - 24px));padding:8px 10px;background:rgba(16,26,35,.9);display:none}
+.chart h2{font-size:10px;margin:0 0 6px}
+.chart .legend{display:none}
+body.chart-on .aside{top:172px}
+.chart.on{display:block}
+.chart .plot{height:120px}
+@media (max-width:980px){
+  .aside{top:auto;max-height:55vh}
+  .hint{bottom:56px}
+  .viewbtn{right:auto;left:12px}
+  body.chart-on .aside{top:auto}
+}
+</style>
+<main class="wrap">
+  <header class="top">
+    <div>
+      <h1>Định luật Boyle</h1>
+      <p>Hai xi lanh (20 cm³ dài 8 cm, S = 2,5 cm² và 6 cm³, S = 1 cm²) thông nhau hoàn toàn nên có chung một áp suất. Kéo piston xi lanh lớn: khí bị nén sẽ đẩy piston nhỏ dịch chuyển theo.</p>
+    </div>
+    <span class="chip">Hệ kín · T không đổi · N không đổi</span>
+  </header>
+
+  <div class="app">
+    <section class="view" id="view" aria-label="Mô hình 3D hai xi lanh">
+      <canvas id="gl" tabindex="0"></canvas>
+      <div class="tag" id="tagBig"></div>
+      <div class="tag" id="tagTube"></div>
+      <div class="tag" id="tagSmall"></div>
+      <div class="hint" id="hint">Nhấn giữ cần piston bên trái rồi kéo sang trái hoặc phải. Piston nhỏ sẽ tự dịch chuyển theo áp suất chung. Kéo vùng trống để xoay, cuộn hoặc chụm hai ngón để thu phóng.</div>
+      <div class="hud" aria-live="off">
+        <div class="tile p"><div class="k"><i></i>Áp suất P</div><div class="v" id="pVal2">–</div><div class="u" id="pAtm2">–</div></div>
+        <div class="tile vv"><div class="k"><i></i>Thể tích V</div><div class="v" id="vVal2">–</div><div class="u">cm³ · cả hệ</div></div>
+        <div class="pv">T = 300 K · N = 120 · P·V = <b id="pv2">–</b></div>
+      </div>
+      <button class="btn viewbtn" id="btnView" type="button">Đặt lại góc nhìn</button>
+    </section>
+    <button class="btn panelbtn" id="btnPanel" type="button" aria-expanded="true">Ẩn bảng điều khiển</button>
+
+    <aside class="aside" id="aside">
+      <div class="tiles" aria-live="off">
+        <div class="tile p"><div class="k"><i></i>Áp suất P</div><div class="v" id="pVal">–</div><div class="u" id="pAtm">–</div></div>
+        <div class="tile vv"><div class="k"><i></i>Thể tích V</div><div class="v" id="vVal">–</div><div class="u">cm³ · thể tích chung của cả hệ</div></div>
+        <div class="tile t"><div class="k"><i></i>Nhiệt độ T</div><div class="v" id="tVal">300</div><div class="u">K · không đổi</div></div>
+        <div class="tile n"><div class="k"><i></i>Số phân tử N</div><div class="v" id="nVal">120</div><div class="u">cố định</div></div>
+      </div>
+
+      <div class="card ctl">
+        <label for="sl1"><span>Piston xi lanh lớn</span><output id="out1">–</output></label>
+        <input type="range" id="sl1" aria-describedby="ends1">
+        <div class="ends" id="ends1"><span>Nén</span><span>Giãn</span></div>
+        <div class="ctl" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px"><label><span>Piston nhỏ (tự di chuyển)</span><output id="out2">–</output></label><div class="ends"><span>Tự dịch chuyển theo áp suất chung</span></div></div>
+      </div>
+
+      <div class="card">
+        <h2>Đại lượng của hệ</h2>
+        <div class="rows">
+          <div><span>V xi lanh lớn (S = 2,5 cm²)</span><span id="v1">–</span></div>
+          <div><span>V xi lanh nhỏ (S = 1 cm²)</span><span id="v2">–</span></div>
+          <div><span>V ống nối</span><span id="vt">–</span></div>
+          <div><span>P tại xi lanh lớn</span><span id="pA">–</span></div>
+          <div><span>P tại xi lanh nhỏ</span><span id="pB">–</span></div>
+          <div><span>Khoảng cách TB giữa phân tử</span><span id="dAvg">–</span></div>
+          <div><span>Mật độ</span><span id="dens">–</span></div>
+          <div><span>P · V</span><span id="pvNow">–</span></div>
+        </div>
+      </div>
+
+      <div class="btns">
+        <button class="btn primary" id="btnPlay" type="button">Tạm dừng</button>
+        <button class="btn" id="btnReset" type="button">Đặt lại</button>
+        <div class="speed">
+          <button class="btn" id="btnSlow" type="button" aria-label="Giảm tốc độ phân tử">–</button>
+          <div class="val">Tốc độ phân tử <b id="spd">×1</b></div>
+          <button class="btn" id="btnFast" type="button" aria-label="Tăng tốc độ phân tử">+</button>
+        </div>
+        <button class="btn" id="btnTrail" type="button" aria-pressed="false">Quỹ đạo: tắt</button>
+        <button class="btn" id="btnChart" type="button" aria-pressed="false">Biểu đồ P–V: ẩn</button>
+        <button class="btn" id="btnFormula" type="button" aria-pressed="true">Công thức: hiện</button>
+      </div>
+
+      <div class="card formula" id="formula">
+        <div class="big">P₁V₁ = P₂V₂</div>
+        <div class="eq">P₀·V₀ = <b id="f0">–</b></div>
+        <div class="eq">P·V &nbsp;= <b id="f1">–</b></div>
+        <p>Hai xi lanh nối thông nên áp suất như nhau. V = 2,5·L₁ + 1·L₂ + V ống nối (cm³). Piston nhỏ chịu tải ngoài tăng dần theo độ thò ra: P = P₀ + k·(L₂ − L₂₀), k = 40 kPa/cm. Kết hợp với P·V = hằng số để tìm vị trí piston nhỏ khi kéo piston lớn.</p>
+      </div>
+    </aside>
+
+    <section class="card chart" id="chartCard">
+      <h2>Biểu đồ P – V</h2>
+      <div class="plot"><canvas id="chart" role="img" aria-label="Biểu đồ áp suất theo thể tích"></canvas></div>
+      <div class="legend"><span><i></i>P = const ÷ V</span><span><i class="pt"></i>trạng thái hiện tại</span><span><i class="ref"></i>trạng thái ban đầu</span></div>
+    </section>
+  </div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+/* Physics core: closed system of N point molecules in two cylinders joined by a thin tube.
+   Lengths are scene units (1 unit = 2 cm). Pressure is never animated: it is P = C / V,
+   where V is computed from the real geometry (large barrel + tube + small barrel). */
+const BOYLE = (function () {
+  const K = {
+    R1: Math.sqrt(2.5 / Math.PI), R2: Math.sqrt(1 / Math.PI), RC: 0.35, A: 0.07,
+    XE1: -1, XS2: 1, S1: 2.5, S2: 1,            // 1 đơn vị = 1 cm; S tính bằng cm²
+    L1MIN: 0, L1MAX: 8, L2MAX: 6, L1_0: 4, L2_0: 3, KS: 40,   // KS: kPa/cm, tải ngoài của piston nhỏ
+    N: 120, VRMS: 9, T: 300
+  };
+  const VT = Math.PI * K.RC * K.RC * (K.XS2 - K.XE1);        // thể tích ống nối
+  const volML = (L1, L2) => K.S1 * L1 + K.S2 * L2 + VT;      // cm³
+  const P0 = 101.325;
+  const C = P0 * volML(K.L1_0, K.L2_0);                      // nRT
+  const pressure = (V) => C / V;
+  // vị trí cân bằng của piston nhỏ: P = P0 + KS(L2 - L2_0) và P·V = C
+  function eqL2(L1) {
+    const c = K.S1 * L1 + VT, B = P0 - K.KS * K.L2_0, a = K.KS * K.S2, b = B * K.S2 + K.KS * c, d = B * c - C;
+    return (-b + Math.sqrt(b * b - 4 * a * d)) / (2 * a);
+  }
+  // kPa, V in cm³
+
+  function rLim(x) {
+    if (x < K.XE1) return K.R1 - K.A;
+    if (x <= K.XS2) return K.RC - K.A;
+    return K.R2 - K.A;
+  }
+  function gauss() {
+    let u = 0; while (u === 0) u = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
+  }
+
+  function create(L1, L2) {
+    const N = K.N, p = new Float32Array(3 * N), v = new Float32Array(3 * N);
+    const sig = K.VRMS / Math.sqrt(3), xp = K.XE1 - L1;
+    const aV = Math.PI * K.R1 * K.R1 * L1;
+    const cV = Math.PI * K.RC * K.RC * (K.XS2 - K.XE1);
+    const bV = Math.PI * K.R2 * K.R2 * L2;
+    const tot = aV + cV + bV;
+    for (let i = 0; i < N; i++) {
+      const u = Math.random() * tot; let x, rm;
+      if (u < aV) { x = xp + K.A + Math.random() * Math.max(L1 - 2 * K.A, 0); rm = K.R1 - K.A; }
+      else if (u < aV + cV) { x = K.XE1 + Math.random() * (K.XS2 - K.XE1); rm = K.RC - K.A; }
+      else { x = K.XS2 + 0.001 + Math.random() * (L2 - K.A - 0.001); rm = K.R2 - K.A; }
+      const r = Math.sqrt(Math.random()) * rm, th = Math.random() * Math.PI * 2;
+      p[3 * i] = x; p[3 * i + 1] = r * Math.cos(th); p[3 * i + 2] = r * Math.sin(th);
+      { const a = gauss(), b = gauss(), c = gauss(), m = Math.hypot(a, b, c) || 1; v[3 * i] = a / m * K.VRMS; v[3 * i + 1] = b / m * K.VRMS; v[3 * i + 2] = c / m * K.VRMS; }  // mọi phân tử cùng tốc độ
+    }
+    return { p, v };
+  }
+
+  // Phản xạ khuếch tán: hướng mới ngẫu nhiên (phân bố cos) quanh pháp tuyến n, tốc độ giữ nguyên.
+  function diffuse(v, j, nx, ny, nz) {
+    const u1 = Math.random(), a = Math.random() * 6.2832, sn = Math.sqrt(u1), cs = Math.sqrt(1 - u1);
+    let tx, ty, tz;
+    if (Math.abs(nx) < 0.9) { tx = 0; ty = nz; tz = -ny; } else { tx = -nz; ty = 0; tz = nx; }
+    const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+    const bx = ny * tz - nz * ty, by = nz * tx - nx * tz, bz = nx * ty - ny * tx;
+    const ca = Math.cos(a) * sn, sa = Math.sin(a) * sn;
+    v[j] = (ca * tx + sa * bx + cs * nx) * K.VRMS; v[j + 1] = (ca * ty + sa * by + cs * ny) * K.VRMS; v[j + 2] = (ca * tz + sa * bz + cs * nz) * K.VRMS;
+  }
+  function step(p, v, h, xp, xs) {
+    const A = K.A, lo = xp + A, hi = xs - A;
+    for (let i = 0; i < K.N; i++) {
+      const j = 3 * i, x = p[j], y = p[j + 1], z = p[j + 2];
+      let nx = x + v[j] * h;
+      if (nx < lo) { nx = 2 * lo - nx; if (nx > K.XE1 - A) nx = lo; diffuse(v, j, 1, 0, 0); }
+      else if (nx > hi) { nx = 2 * hi - nx; if (nx < K.XS2) nx = hi; diffuse(v, j, -1, 0, 0); }
+      if (Math.sqrt(y * y + z * z) > rLim(nx)) { nx = x; diffuse(v, j, x < 0 ? -1 : 1, 0, 0); }   // vai / thành đầu
+      let ny = y + v[j + 1] * h, nz = z + v[j + 2] * h;
+      const lim = rLim(nx), r2 = ny * ny + nz * nz;
+      if (r2 > lim * lim) { const r = Math.sqrt(r2); diffuse(v, j, 0, -ny / r, -nz / r); ny = y; nz = z; }   // thành trụ
+      p[j] = nx; p[j + 1] = ny; p[j + 2] = nz;
+    }
+  }
+
+  // Keeps T constant (isothermal): relaxes mean v^2 toward its target.
+  function thermostat(v, dt) {
+    let s = 0; for (let i = 0; i < v.length; i++) s += v[i] * v[i];
+    const ke = s / K.N; if (ke <= 0) return;
+    const f = 1 + (Math.sqrt(K.VRMS * K.VRMS / ke) - 1) * (1 - Math.exp(-4 * dt));
+    for (let i = 0; i < v.length; i++) v[i] *= f;
+  }
+
+  // Pushes out any molecule a moving piston has overtaken.
+  function clampPistons(p, v, xp, xs) {
+    const lo = xp + K.A + 0.002, hi = xs - K.A - 0.002;
+    for (let i = 0; i < K.N; i++) {
+      const j = 3 * i;
+      if (p[j] < lo) {
+        v[j] = Math.abs(v[j]); p[j] = lo;
+        if (Math.hypot(p[j + 1], p[j + 2]) > rLim(lo)) {          // bị piston ép ra: tràn vào ống dẫn
+          const rr = Math.sqrt(Math.random()) * (K.RC - K.A), th = Math.random() * 6.2832;
+          p[j] = Math.max(lo, K.XE1 + K.A) + Math.random() * 0.4;
+          p[j + 1] = rr * Math.cos(th); p[j + 2] = rr * Math.sin(th); v[j] = Math.abs(v[j]);
+        }
+      } else if (p[j] > hi && p[j] > K.XS2) { p[j] = hi; v[j] = -Math.abs(v[j]); }
+    }
+  }
+
+  function inside(x, y, z, xp, xs, tol) {
+    const r = Math.sqrt(y * y + z * z), e = tol || 0;
+    if (x < xp - e || x > xs + e) return false;
+    const lim = x < K.XE1 ? K.R1 : (x <= K.XS2 ? K.RC : K.R2);
+    return r <= lim + e;
+  }
+
+  return { K, VT, eqL2, volML, P0, C, pressure, create, step, thermostat, clampPistons, inside };
+})();
+if (typeof module !== 'undefined') module.exports = BOYLE;
+
+/* 3D scene: bench, two barrels, tube, pistons, molecules. Exposes global S. */
+const S = (function () {
+  const K = BOYLE.K, N = K.N;
+  const view = document.getElementById('view'), canvas = document.getElementById('gl');
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  } catch (e) {
+    const d = document.createElement('div'); d.className = 'fallback';
+    d.textContent = 'Trình duyệt này không bật được WebGL nên không dựng được mô hình 3D.';
+    view.appendChild(d); return null;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 220);
+  const target = new THREE.Vector3(-0.6, 0, 0);
+
+  /* Reflections: a tiny studio (soft boxes) baked into an environment map */
+  (function env() {
+    const e = new THREE.Scene();
+    e.add(new THREE.Mesh(new THREE.BoxGeometry(40, 18, 40), new THREE.MeshBasicMaterial({ color: 0x1b2c3b, side: THREE.BackSide })));
+    const panel = (w, h, pos, rgb) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      m.material.color.setRGB(rgb[0], rgb[1], rgb[2]); m.position.set(pos[0], pos[1], pos[2]); m.lookAt(0, 0, 0); e.add(m);
+    };
+    panel(18, 5, [0, 8, 2], [5, 5, 5.5]);
+    panel(4, 10, [-14, 2, 6], [3, 3.4, 4]);
+    panel(4, 10, [14, 2, -4], [1.2, 2.6, 4.5]);
+    panel(14, 3, [0, 1, 16], [1.4, 1.5, 1.7]);
+    const pm = new THREE.PMREMGenerator(renderer);
+    scene.environment = pm.fromScene(e, 0.02).texture; pm.dispose();
+  })();
+
+  /* Lights and bench */
+  scene.add(new THREE.HemisphereLight(0xaed4ff, 0x0a1016, 0.35));
+  const key = new THREE.DirectionalLight(0xffffff, 1.5);
+  key.position.set(-2, 16, 10); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004;
+  Object.assign(key.shadow.camera, { left: -22, right: 22, top: 12, bottom: -12, near: 1, far: 50 });
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0x6cc4ff, 0.7); rim.position.set(7, 4, -9); scene.add(rim);
+
+  const FLOOR = -1.5;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 70), new THREE.MeshStandardMaterial({ color: 0x0e1822, roughness: 0.5, metalness: 0.3 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = FLOOR; floor.receiveShadow = true; scene.add(floor);
+  const grid = new THREE.GridHelper(120, 120, 0x1d3243, 0x13222f); grid.position.y = FLOOR + 0.002; scene.add(grid);
+
+  /* Materials */
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0xcfe9ff, transparent: true, opacity: 0.15, roughness: 0.04, metalness: 0,
+    clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.5, side: THREE.DoubleSide, depthWrite: false });
+  const tubeGlass = glass.clone(); tubeGlass.opacity = 0.22; tubeGlass.color.set(0xbfe6ff);
+  const plastic = new THREE.MeshStandardMaterial({ color: 0xe8eef2, roughness: 0.32, metalness: 0.05 });
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x14181c, roughness: 0.72, metalness: 0 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9fb0bc, roughness: 0.3, metalness: 0.85 });
+  const edge = new THREE.LineBasicMaterial({ color: 0xbfe3ff, transparent: true, opacity: 0.55 });
+  const tick = new THREE.MeshBasicMaterial({ color: 0xdff3ff, transparent: true, opacity: 0.5, depthWrite: false });
+
+  const model = new THREE.Group(); scene.add(model);
+  const add = (geo, mat, x, y, z, cast) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x || 0, y || 0, z || 0);
+    m.castShadow = cast !== false && mat !== glass && mat !== tubeGlass; m.receiveShadow = mat === plastic || mat === rubber; return m;
+  };
+  const cylX = (r, len, open) => { const g = new THREE.CylinderGeometry(r, r, len, 56, 1, !!open); g.rotateZ(Math.PI / 2); return g; };
+  const plateX = (Ro, Ri, th) => {
+    const s = new THREE.Shape(); s.absarc(0, 0, Ro, 0, Math.PI * 2, false);
+    const h = new THREE.Path(); h.absarc(0, 0, Ri, 0, Math.PI * 2, true); s.holes.push(h);
+    const g = new THREE.ExtrudeGeometry(s, { depth: th, bevelEnabled: false, curveSegments: 56 }); g.rotateY(Math.PI / 2); return g;
+  };
+  const ringX = (r, t) => { const g = new THREE.TorusGeometry(r, t, 8, 64); g.rotateY(Math.PI / 2); return g; };
+
+  function barrel(x0, x1, r, flangeX, flangeRo, flangeLeft) {
+    const g = new THREE.Group(), len = x1 - x0;
+    const body = add(cylX(r, len, true), glass, (x0 + x1) / 2, 0, 0); body.renderOrder = 3; g.add(body);
+    [[0, 1], [0, -1], [1, 0], [-1, 0]].forEach(([a, b]) => {
+      const pts = [new THREE.Vector3(x0, r * a, r * b), new THREE.Vector3(x1, r * a, r * b)];
+      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), edge));
+    });
+    [x0, x1].forEach((x) => { const t = add(ringX(r, 0.012), tick, x, 0, 0); t.renderOrder = 3; g.add(t); });
+    const fl = add(plateX(flangeRo, r + 0.012, 0.09), plastic, flangeX - (flangeLeft ? 0 : 0.09), 0, 0); g.add(fl);
+    return g;
+  }
+  const bigB = barrel(-9.5, K.XE1, K.R1, -9.5, 1.45, true); model.add(bigB);
+  const smallB = barrel(K.XS2, 7, K.R2, 7, 0.95, false); model.add(smallB);
+  for (let i = 0; i <= 8; i++) { const t = add(ringX(K.R1 + 0.004, i % 4 ? 0.006 : 0.012), tick, K.XE1 - i, 0, 0); t.renderOrder = 3; model.add(t); }
+  for (let i = 0; i <= 6; i++) { const t = add(ringX(K.R2 + 0.004, i % 5 ? 0.006 : 0.012), tick, K.XS2 + i, 0, 0); t.renderOrder = 3; model.add(t); }
+  model.add(add(plateX(K.R1 + 0.05, K.RC, 0.12), plastic, K.XE1, 0, 0));
+  model.add(add(plateX(K.R2 + 0.05, K.RC, 0.12), plastic, K.XS2 - 0.12, 0, 0));
+ 
+  const tube = add(cylX(K.RC, K.XS2 - K.XE1, true), tubeGlass, 0, 0, 0); tube.renderOrder = 3; model.add(tube);
+  [K.RC, -K.RC].forEach((y) => model.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(K.XE1, y, 0), new THREE.Vector3(K.XS2, y, 0)]), edge)));
+  const saddle = (x, top, w) => { const h = top - FLOOR; model.add(add(new THREE.BoxGeometry(w, h, 1.2), steel, x, FLOOR + h / 2, 0)); };
+  saddle(-3, -K.R1 - 0.02, 0.28); saddle(-7, -K.R1 - 0.02, 0.28); saddle(3, -K.R2 - 0.02, 0.24); saddle(6, -K.R2 - 0.02, 0.24); saddle(0, -K.RC - 0.02, 0.2);
+
+  function crossRod(len, w, th) {
+    const g = new THREE.Group();
+    g.add(add(new THREE.BoxGeometry(len, w, th), plastic, 0, 0, 0));
+    g.add(add(new THREE.BoxGeometry(len, th, w), plastic, 0, 0, 0)); return g;
+  }
+  const pist1 = new THREE.Group();
+  pist1.add(add(cylX(K.R1 - 0.012, 0.3), rubber, -0.15, 0, 0));
+  [-0.06, -0.24].forEach((x) => pist1.add(add(ringX(K.R1 - 0.012, 0.03), rubber, x, 0, 0)));
+  pist1.add(add(cylX(K.R1 - 0.1, 0.08), plastic, -0.34, 0, 0));
+  const rod1 = crossRod(5.2, 0.5, 0.07); rod1.position.x = -3.0; pist1.add(rod1);
+  pist1.add(add(cylX(0.7, 0.14), plastic, -5.67, 0, 0));
+  pist1.add(add(cylX(0.45, 0.06), steel, -5.77, 0, 0));
+  const hit1 = new THREE.Mesh(cylX(0.95, 6.2), new THREE.MeshBasicMaterial({ visible: false })); hit1.position.x = -3.0; pist1.add(hit1);
+  model.add(pist1);
+
+  const pist2 = new THREE.Group();
+  pist2.add(add(cylX(K.R2 - 0.01, 0.2), rubber, 0.1, 0, 0));
+  pist2.add(add(ringX(K.R2 - 0.01, 0.022), rubber, 0.05, 0, 0));
+  pist2.add(add(cylX(K.R2 - 0.08, 0.06), plastic, 0.23, 0, 0));
+  const rod2 = crossRod(4.2, 0.28, 0.05); rod2.position.x = 2.4; pist2.add(rod2);      // cần piston thò ra ngoài xi lanh
+  pist2.add(add(cylX(0.42, 0.1), plastic, 4.55, 0, 0));
+  model.add(pist2);
+
+  /* Molecules (instanced) with a soft additive halo */
+  const molMat = new THREE.MeshStandardMaterial({ color: 0x2f8cff, emissive: 0x0b5bff, emissiveIntensity: 0.85, roughness: 0.18, metalness: 0.1, envMapIntensity: 1.6 });
+  const mols = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 18, 14), molMat, N); mols.frustumCulled = false; scene.add(mols);
+  const halo = new THREE.InstancedMesh(new THREE.SphereGeometry(0.24, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0x3a9bff, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false }), N);
+  halo.frustumCulled = false; halo.renderOrder = 2; scene.add(halo);
+  const dummy = new THREE.Object3D();
+  function syncMolecules(p) {
+    for (let i = 0; i < N; i++) { dummy.position.set(p[3 * i], p[3 * i + 1], p[3 * i + 2]); dummy.updateMatrix(); mols.setMatrixAt(i, dummy.matrix); halo.setMatrixAt(i, dummy.matrix); }
+    mols.instanceMatrix.needsUpdate = true; halo.instanceMatrix.needsUpdate = true;
+  }
+
+  /* Trails: ring buffer of recent positions, drawn as fading segments */
+  const TL = 18, hist = new Float32Array(N * TL * 3);
+  const segPos = new Float32Array(N * (TL - 1) * 6), segCol = new Float32Array(N * (TL - 1) * 6);
+  for (let i = 0; i < N; i++) for (let k = 0; k < TL - 1; k++) {
+    const o = (i * (TL - 1) + k) * 6, f0 = k / (TL - 1), f1 = (k + 1) / (TL - 1);
+    segCol.set([0.12 * f0, 0.5 * f0, 1.0 * f0, 0.12 * f1, 0.5 * f1, 1.0 * f1], o);
+  }
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(segPos, 3));
+  trailGeo.setAttribute('color', new THREE.BufferAttribute(segCol, 3));
+  const trail = new THREE.LineSegments(trailGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
+  trail.frustumCulled = false; trail.visible = false; trail.renderOrder = 2; scene.add(trail);
+  let head = 0;
+  function seedTrails(p) { for (let i = 0; i < N; i++) for (let t = 0; t < TL; t++) hist.set([p[3*i], p[3*i+1], p[3*i+2]], (i * TL + t) * 3); head = 0; }
+  function pushTrails(p) {
+    head = (head + 1) % TL;
+    for (let i = 0; i < N; i++) { const o = (i * TL + head) * 3; hist[o] = p[3 * i]; hist[o + 1] = p[3 * i + 1]; hist[o + 2] = p[3 * i + 2]; }
+    for (let i = 0; i < N; i++) for (let k = 0; k < TL - 1; k++) {
+      const a = (i * TL + ((head + 1 + k) % TL)) * 3, b = (i * TL + ((head + 2 + k) % TL)) * 3, o = (i * (TL - 1) + k) * 6;
+      segPos[o] = hist[a]; segPos[o + 1] = hist[a + 1]; segPos[o + 2] = hist[a + 2];
+      segPos[o + 3] = hist[b]; segPos[o + 4] = hist[b + 1]; segPos[o + 5] = hist[b + 2];
+    }
+    trailGeo.attributes.position.needsUpdate = true;
+  }
+
+  /* Camera, orbit controls, resize */
+  const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  let controls = null;
+  function resetView() {
+    const dist = Math.min(90, Math.max(20, 46 / camera.aspect));
+    camera.position.copy(target).add(new THREE.Vector3(0.12, 0.3, 1).normalize().multiplyScalar(dist));
+    if (controls) { controls.target.copy(target); controls.update(); } else camera.lookAt(target);
+  }
+  function resize() {
+    const w = Math.max(1, view.clientWidth), h = Math.max(1, view.clientHeight);
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  function makeControls() {
+    controls = new THREE.OrbitControls(camera, canvas);
+    controls.enableDamping = true; controls.dampingFactor = 0.08; controls.minDistance = 4; controls.maxDistance = 120;
+    controls.maxPolarAngle = Math.PI * 0.52; controls.target.copy(target); controls.update();
+  }
+  if ('ResizeObserver' in window) { const ro = new ResizeObserver(resize); ro.observe(view); ro.observe(document.documentElement); }
+  window.addEventListener('resize', resize); window.addEventListener('orientationchange', resize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+  window.addEventListener('load', resize); [100, 400, 1000, 2500].forEach((t) => setTimeout(resize, t));   // khung nhúng (Canva...) có thể đổi kích thước sau khi tải
+  resize(); resetView();
+
+  function project(v, el) {
+    const p = v.clone().project(camera);
+    const x = (p.x * 0.5 + 0.5) * view.clientWidth, y = (-p.y * 0.5 + 0.5) * view.clientHeight;
+    el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) translate(-50%,-100%)';
+    el.style.visibility = p.z < 1 ? 'visible' : 'hidden';
+  }
+
+  return { THREE, renderer, scene, camera, canvas, view, target, pist1, pist2, hit1, mols, trail, raycaster, ndc,
+    get controls() { return controls; }, makeControls, resetView, syncMolecules, pushTrails, seedTrails, project };
+})();
+
+/* UI, interaction, simulation loop and P–V chart */
+(function () {
+  if (!S) return;
+  const { THREE, camera, canvas, view, pist1, pist2, hit1, raycaster, ndc } = S;
+  const K = BOYLE.K, $ = (id) => document.getElementById(id);
+  const fmt = (n, d) => n.toLocaleString('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+  const SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3];
+  const st = { L1: K.L1_0, L2: K.L2_0, t1: K.L1_0, playing: true, si: 2, trails: false, formula: true };
+  let sim = BOYLE.create(K.L1_0, K.L2_0);
+  S.syncMolecules(sim.p);
+  const V0 = BOYLE.volML(K.L1_0, K.L2_0), PV0 = BOYLE.P0 * V0;
+
+  /* ---------- controls ---------- */
+  const sl1 = $('sl1');
+  sl1.min = K.L1MIN; sl1.max = K.L1MAX; sl1.step = 0.01;
+  function syncSliders() {
+    sl1.value = st.t1; sl1.style.setProperty('--p', (sl1.value - sl1.min) / (sl1.max - sl1.min) * 100 + '%');
+    $('out1').textContent = fmt(+sl1.value, 1) + ' cm'; $('out2').textContent = fmt(st.L2, 2) + ' cm';
+  }
+  const dismissHint = () => $('hint').classList.add('gone');
+  sl1.addEventListener('input', () => { st.t1 = +sl1.value; syncSliders(); dismissHint(); });
+
+  const btnPlay = $('btnPlay');
+  btnPlay.addEventListener('click', () => { st.playing = !st.playing; btnPlay.textContent = st.playing ? 'Tạm dừng' : 'Tiếp tục'; });
+  function setSpeed(d) {
+    st.si = Math.max(0, Math.min(SPEEDS.length - 1, st.si + d));
+    $('spd').textContent = '×' + fmt(SPEEDS[st.si], SPEEDS[st.si] % 1 ? 2 : 0).replace(/,?0$/, '');
+    $('btnSlow').disabled = st.si === 0; $('btnFast').disabled = st.si === SPEEDS.length - 1;
+  }
+  $('btnSlow').addEventListener('click', () => setSpeed(-1));
+  $('btnFast').addEventListener('click', () => setSpeed(1));
+  $('btnReset').addEventListener('click', () => {
+    st.t1 = K.L1_0; st.playing = true; btnPlay.textContent = 'Tạm dừng';
+    st.si = 2; setSpeed(0);
+    sim = BOYLE.create(st.L1, st.L2);        // same N, re-seeded inside the current volume
+    S.seedTrails(sim.p); syncSliders();
+  });
+  $('btnTrail').addEventListener('click', (e) => {
+    st.trails = !st.trails; S.trail.visible = st.trails; if (st.trails) S.seedTrails(sim.p);
+    e.currentTarget.setAttribute('aria-pressed', st.trails); e.currentTarget.textContent = 'Quỹ đạo: ' + (st.trails ? 'bật' : 'tắt');
+  });
+  $('btnFormula').addEventListener('click', (e) => {
+    st.formula = !st.formula; $('formula').hidden = !st.formula;
+    e.currentTarget.setAttribute('aria-pressed', st.formula); e.currentTarget.textContent = 'Công thức: ' + (st.formula ? 'hiện' : 'ẩn');
+  });
+  $('btnView').addEventListener('click', () => S.resetView());
+  $('btnPanel').addEventListener('click', (e) => {
+    const c = $('aside').classList.toggle('collapsed');
+    e.currentTarget.textContent = c ? 'Hiện bảng điều khiển' : 'Ẩn bảng điều khiển';
+    e.currentTarget.setAttribute('aria-expanded', !c);
+  });
+  $('btnChart').addEventListener('click', (e) => {
+    const on = $('chartCard').classList.toggle('on'); document.body.classList.toggle('chart-on', on);
+    e.currentTarget.setAttribute('aria-pressed', on); e.currentTarget.textContent = 'Biểu đồ P–V: ' + (on ? 'hiện' : 'ẩn');
+  });
+  if (innerWidth <= 980) { $('aside').classList.add('collapsed'); $('btnPanel').textContent = 'Hiện bảng điều khiển'; $('btnPanel').setAttribute('aria-expanded', false); }
+
+
+  /* ---------- direct drag of the large piston ---------- */
+  let drag = null;
+  function setNdc(e) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+  }
+  function hitsPiston(e) { setNdc(e); return raycaster.intersectObject(hit1, false)[0] || null; }
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const h = hitsPiston(e); if (!h) return;
+    const p = h.point, n = new THREE.Vector3(0, camera.position.y - p.y, camera.position.z - p.z);
+    if (n.lengthSq() < 1e-3) n.set(0, 0, 1);
+    n.normalize();
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, p), q = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(plane, q)) return;
+    drag = { plane, x0: q.x, t0: st.t1, id: e.pointerId };
+    S.controls.enabled = false; canvas.style.cursor = 'grabbing'; dismissHint();
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    e.stopImmediatePropagation(); e.preventDefault();
+  }, true);
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag) { canvas.style.cursor = hitsPiston(e) ? 'grab' : ''; return; }
+    if (e.pointerId !== drag.id) return;
+    setNdc(e); const q = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(drag.plane, q)) return;
+    st.t1 = Math.max(K.L1MIN, Math.min(K.L1MAX, drag.t0 - (q.x - drag.x0)));   // dragging left lengthens the gas column
+    syncSliders();
+  });
+  const endDrag = (e) => {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    drag = null; S.controls.enabled = true; canvas.style.cursor = '';
+    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+  };
+  canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
+
+  /* ---------- P–V chart ---------- */
+  const cv = $('chart'), cx = cv.getContext('2d');
+  const VLO = BOYLE.volML(K.L1MIN, BOYLE.eqL2(K.L1MIN)), VHI = BOYLE.volML(K.L1MAX, BOYLE.eqL2(K.L1MAX));
+  const AXV0 = Math.floor(VLO * 0.8 / 5) * 5, AXV1 = Math.ceil(VHI * 1.04 / 5) * 5;
+  const AXP1 = Math.ceil(BOYLE.pressure(AXV0) * 1.04 / 50) * 50;
+  const nice = (span, n) => { const r = span / n, m = Math.pow(10, Math.floor(Math.log10(r))), f = r / m; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * m; };
+  function drawChart(V, P) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, w, h);
+    const cs = getComputedStyle(document.documentElement), col = (n) => cs.getPropertyValue(n).trim();
+    const line = col('--line'), mute = col('--mute'), acc = col('--accent'), warm = col('--warm'), fg = col('--fg');
+    const l = 50, r = 14, t = 12, b = 34, pw = w - l - r, ph = h - t - b;
+    const X = (v) => l + (v - AXV0) / (AXV1 - AXV0) * pw, Y = (p) => t + ph - p / AXP1 * ph;
+    cx.font = '11px ' + col('--mono'); cx.lineWidth = 1;
+    const sv = nice(AXV1 - AXV0, w < 420 ? 4 : 7), sp = nice(AXP1, 5);
+    cx.textAlign = 'center'; cx.textBaseline = 'top';
+    for (let v = Math.ceil(AXV0 / sv) * sv; v <= AXV1; v += sv) { cx.strokeStyle = line; cx.beginPath(); cx.moveTo(X(v), t); cx.lineTo(X(v), t + ph); cx.stroke(); cx.fillStyle = mute; cx.fillText(v, X(v), t + ph + 6); }
+    cx.textAlign = 'right'; cx.textBaseline = 'middle';
+    for (let p = 0; p <= AXP1; p += sp) { cx.strokeStyle = line; cx.beginPath(); cx.moveTo(l, Y(p)); cx.lineTo(l + pw, Y(p)); cx.stroke(); cx.fillStyle = mute; cx.fillText(p, l - 7, Y(p)); }
+    cx.fillStyle = mute; cx.textAlign = 'right'; cx.textBaseline = 'bottom'; cx.fillText('V (cm³)', w - r, h - 2);
+    cx.textAlign = 'left'; cx.textBaseline = 'top'; cx.fillText('P (kPa)', l + 6, t + 2);
+    cx.save(); cx.beginPath(); cx.rect(l, t, pw, ph); cx.clip();
+    cx.strokeStyle = acc; cx.lineWidth = 2.2; cx.beginPath();
+    for (let i = 0; i <= 160; i++) { const v = AXV0 + (AXV1 - AXV0) * i / 160, p = BOYLE.pressure(v); i ? cx.lineTo(X(v), Y(p)) : cx.moveTo(X(v), Y(p)); }
+    cx.stroke(); cx.restore();
+    cx.strokeStyle = mute; cx.lineWidth = 1.5; cx.beginPath(); cx.arc(X(V0), Y(BOYLE.P0), 5, 0, 7); cx.stroke();
+    const px = X(V), py = Y(P);
+    cx.setLineDash([4, 4]); cx.strokeStyle = warm; cx.lineWidth = 1;
+    cx.beginPath(); cx.moveTo(px, t + ph); cx.lineTo(px, py); cx.lineTo(l, py); cx.stroke(); cx.setLineDash([]);
+    cx.fillStyle = warm; cx.beginPath(); cx.arc(px, py, 6.5, 0, 7); cx.fill();
+    cx.strokeStyle = fg; cx.lineWidth = 1.5; cx.stroke();
+    cx.fillStyle = fg; cx.textBaseline = 'bottom'; cx.textAlign = px > l + pw * 0.62 ? 'right' : 'left';
+    cx.fillText(fmt(V, 1) + ' cm³ · ' + fmt(P, 1) + ' kPa', px + (px > l + pw * 0.62 ? -10 : 10), py - 9);
+  }
+
+  /* ---------- readouts ---------- */
+  const el = {}; ['pVal', 'pAtm', 'vVal', 'dAvg', 'dens', 'pvNow', 'f0', 'f1', 'v1', 'v2', 'vt', 'pA', 'pB'].forEach((k) => (el[k] = $(k)));
+  function readouts(V, P) {
+    const kp = fmt(P, 1) + ' kPa';
+    el.pVal.textContent = fmt(P, 1); el.pAtm.textContent = 'kPa · ' + fmt(P / 101.325, 2) + ' atm · cả hệ';
+    el.vVal.textContent = fmt(V, 1);
+    $('pVal2').textContent = fmt(P, 1); $('pAtm2').textContent = 'kPa · ' + fmt(P / 101.325, 2) + ' atm'; $('vVal2').textContent = fmt(V, 1); $('pv2').textContent = fmt(P * V, 0) + ' kPa·cm³';
+    el.v1.textContent = fmt(K.S1 * st.L1, 2) + ' cm³'; el.v2.textContent = fmt(K.S2 * st.L2, 2) + ' cm³'; el.vt.textContent = fmt(BOYLE.VT, 2) + ' cm³';
+    el.pA.textContent = kp; el.pB.textContent = kp;
+    el.dAvg.textContent = fmt(Math.cbrt(V / K.N) * 10, 2) + ' mm';
+    el.dens.textContent = fmt(K.N / V, 2) + ' ph.tử/cm³';
+    el.pvNow.textContent = fmt(P * V, 0) + ' kPa·cm³';
+    el.f0.textContent = fmt(BOYLE.P0, 1) + ' × ' + fmt(V0, 1) + ' = ' + fmt(PV0, 0) + ' kPa·cm³';
+    el.f1.textContent = fmt(P, 1) + ' × ' + fmt(V, 1) + ' = ' + fmt(P * V, 0) + ' kPa·cm³';
+  }
+  const tags = { big: $('tagBig'), tube: $('tagTube'), small: $('tagSmall') };
+  tags.big.innerHTML = 'Xi lanh lớn · <b>20 cm³ · S = 2,5 cm²</b>';
+  tags.small.innerHTML = 'Xi lanh nhỏ · <b>6 cm³ · S = 1 cm²</b>';
+  tags.tube.textContent = 'Ống nối thông';
+  const tp = { big: new THREE.Vector3(-5, K.R1 + 0.3, 0), tube: new THREE.Vector3(0, 0.75, 0), small: new THREE.Vector3(3.8, K.R2 + 0.3, 0) };
+
+  /* ---------- main loop ---------- */
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const o1 = st.L1, o2 = st.L2, k = 1 - Math.exp(-dt * 20);
+    st.L1 += (st.t1 - st.L1) * k; if (Math.abs(st.t1 - st.L1) < 1e-5) st.L1 = st.t1;
+    st.L2 = BOYLE.eqL2(st.L1);              // piston nhỏ tự cân bằng theo áp suất chung
+    const xpo = K.XE1 - o1, xpn = K.XE1 - st.L1, xso = K.XS2 + o2, xsn = K.XS2 + st.L2;
+    const simDt = st.playing ? dt * SPEEDS[st.si] : 0;
+    if (simDt > 0) {
+      const n = Math.min(30, Math.max(1, Math.ceil(simDt / 0.008))), h = simDt / n;
+      const clampV = (v) => Math.max(-40, Math.min(40, v));
+      const vp1 = clampV((xpn - xpo) / simDt), vp2 = clampV((xsn - xso) / simDt);
+      for (let i = 0; i < n; i++) {
+        const f = (i + 1) / n;
+        BOYLE.step(sim.p, sim.v, h, xpo + (xpn - xpo) * f, xso + (xsn - xso) * f, vp1, vp2);
+      }
+      
+    }
+    BOYLE.clampPistons(sim.p, sim.v, xpn, xsn);
+    pist1.position.x = xpn; pist2.position.x = xsn;
+    S.syncMolecules(sim.p); if (st.trails) S.pushTrails(sim.p);
+
+    const V = BOYLE.volML(st.L1, st.L2), P = BOYLE.pressure(V);   // P from real geometry, never animated
+    readouts(V, P); if ($('chartCard').classList.contains('on')) drawChart(V, P);
+    S.project(tp.big, tags.big); S.project(tp.tube, tags.tube); S.project(tp.small, tags.small);
+    S.controls.update(); S.renderer.render(S.scene, camera);
+    requestAnimationFrame(frame);
+  }
+  S.makeControls();   // created after our own pointerdown listener, so grabbing the piston wins over orbiting
+  setSpeed(0); syncSliders(); S.seedTrails(sim.p);
+  requestAnimationFrame(frame);
+})();
+</script>
+
+</body></html>

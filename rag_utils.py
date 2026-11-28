@@ -1,6 +1,6 @@
 """
 Các hàm phục vụ RAG (Retrieval-Augmented Generation):
-- Đọc văn bản từ PDF / TXT
+- Đọc văn bản từ PDF / TXT / trang web (link)
 - Chia văn bản thành từng đoạn nhỏ (chunk)
 - Tạo embedding bằng Gemini API
 - Lưu / tải vector store (dùng numpy, không cần cài database phức tạp)
@@ -8,9 +8,13 @@ Các hàm phục vụ RAG (Retrieval-Augmented Generation):
 """
 
 import os
+import re
 import json
 import time
+from urllib.parse import urljoin
 import numpy as np
+import requests
+from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from google.genai import types
 from google.genai import errors as genai_errors
@@ -62,6 +66,180 @@ def read_txt(file_path: str) -> list[tuple[str, int]]:
     """Đọc file .txt, coi cả file là 1 'trang'."""
     with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
         return [(f.read(), 1)]
+
+
+# ---------- 1a. LẤY NỘI DUNG TỪ MỘT TRANG WEB (HTML) ----------
+
+# Các thẻ HTML gần như chắc chắn KHÔNG phải nội dung chính (menu, quảng cáo,
+# script...) - loại bỏ trước khi lấy text, để không lẫn rác vào tài liệu.
+_NOISE_TAGS = (
+    "script", "style", "noscript", "header", "footer", "nav", "aside",
+    "form", "iframe", "svg", "button",
+)
+
+
+def fetch_url_as_text(url: str, timeout: int = 15) -> tuple[str, str]:
+    """
+    Tải 1 trang web (HTML) và bóc tách phần nội dung chính thành văn bản
+    thuần, bỏ menu/quảng cáo/script. Trả về (tiêu_đề_trang, nội_dung_text).
+
+    Chỉ dùng cho trang HTML công khai, không cần đăng nhập, không render
+    bằng JavaScript (trang SPA tải nội dung bằng JS sẽ không lấy được).
+    Raise ValueError/requests.RequestException với thông báo rõ ràng nếu
+    không tải/đọc được, để nơi gọi hiển thị lỗi cho người dùng.
+    """
+    headers = {
+        # Một số trang chặn request không có User-Agent giống trình duyệt thật.
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+        )
+    }
+    resp = requests.get(url, headers=headers, timeout=timeout)
+    resp.raise_for_status()
+
+    content_type = resp.headers.get("Content-Type", "")
+    if "html" not in content_type and not resp.text.strip().lower().startswith("<"):
+        raise ValueError(
+            "Link này không trả về trang HTML (có thể là file PDF/ảnh/định dạng khác - "
+            "nếu là link PDF, hãy tải file về rồi tải lên bằng ô tải file bình thường)."
+        )
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    title_tag = soup.find("title")
+    title = title_tag.get_text(strip=True) if title_tag else url
+
+    for tag in soup.find_all(_NOISE_TAGS):
+        tag.decompose()
+
+    # Ưu tiên lấy trong thẻ <article> hoặc <main> nếu có (thường là nội dung
+    # chính của bài viết) - rơi về toàn bộ <body> nếu trang không có 2 thẻ này.
+    main = soup.find("article") or soup.find("main") or soup.body or soup
+    text = main.get_text(separator="\n")
+
+    # Gộp bớt dòng trống thừa (nhiều trang để rất nhiều dòng trắng giữa các đoạn).
+    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+
+    if len(text) < 200:
+        raise ValueError(
+            "Trang này gần như không có nội dung text đọc được (có thể do trang dùng "
+            "JavaScript để tải nội dung, hoặc chặn truy cập tự động)."
+        )
+
+    return title, text
+
+
+def safe_filename_from_url(url: str, title: str) -> str:
+    """Tạo tên file .txt an toàn (không ký tự lạ) từ tiêu đề trang, kèm 1 phần
+    rút gọn của URL để không trùng tên khi lưu nhiều link vào cùng DATA_DIR."""
+    base = re.sub(r"[^\w\s-]", "", title, flags=re.UNICODE).strip()
+    base = re.sub(r"\s+", "_", base)[:60] or "trang_web"
+
+    host = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+    host = re.sub(r"[^\w.-]", "", host)
+
+    return f"{base}__{host}.txt"
+
+
+# ---------- 1b. "CRAWL" NHIỀU BÀI CON TỪ 1 TRANG MỤC LỤC ----------
+# Dùng cho kiểu trang "tổng hợp lý thuyết": 1 trang mục lục chứa link tới
+# rất nhiều bài học con, mỗi bài là 1 trang HTML riêng. Lấy hết link khớp
+# đúng 1 khuôn dạng URL (regex) trên trang mục lục, rồi tải từng bài bằng
+# fetch_url_as_text() ở trên.
+
+DEFAULT_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    )
+}
+
+
+def crawl_lesson_links(index_url: str, link_pattern: str, timeout: int = 15) -> list[tuple[str, str]]:
+    """
+    Tải trang mục lục (index_url), tìm MỌI link <a href> mà URL (sau khi quy
+    về dạng tuyệt đối) khớp với `link_pattern` (regex, ví dụ
+    r"/vat-li-12-kn/ly-thuyet-bai-\\d+-.*\\.jsp$"). Trả về danh sách
+    (tiêu_đề_bài, url) theo đúng thứ tự xuất hiện trên trang, đã loại bỏ
+    link trùng lặp (nhiều bài có thể được link tới 2 lần trên cùng trang).
+    """
+    resp = requests.get(index_url, headers=DEFAULT_HEADERS, timeout=timeout)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    pattern = re.compile(link_pattern)
+    seen = set()
+    results = []
+    for a in soup.find_all("a", href=True):
+        abs_url = urljoin(index_url, a["href"].strip())
+        if abs_url in seen:
+            continue
+        if not pattern.search(abs_url):
+            continue
+        seen.add(abs_url)
+        title = a.get_text(strip=True) or abs_url
+        results.append((title, abs_url))
+
+    return results
+
+
+def crawl_and_build(
+    client,
+    index_url: str,
+    link_pattern: str,
+    data_dir: str,
+    embeddings_file: str,
+    chunks_file: str,
+    max_pages: int = 60,
+    delay: float = 0.5,
+    progress_callback=None,
+) -> tuple[int, int, list[tuple[str, str]]]:
+    """
+    Quy trình đầy đủ: tìm link bài học trên trang mục lục -> tải từng bài ->
+    lưu xuống data_dir (mỗi bài 1 file .txt) -> lập lại chỉ mục RAG 1 LẦN
+    cho toàn bộ (không build lại sau mỗi bài, tránh gọi API embedding thừa).
+
+    `progress_callback(done, total, current_title)` được gọi sau mỗi bài
+    (dù thành công hay lỗi), để UI hiện tiến độ.
+
+    Trả về (số bài lấy thành công, số đoạn tài liệu sau khi lập chỉ mục,
+    danh sách lỗi dạng [(tiêu_đề_hoặc_url, thông_báo_lỗi), ...] - rỗng nếu
+    không có lỗi nào).
+    """
+    links = crawl_lesson_links(index_url, link_pattern)[:max_pages]
+    if not links:
+        raise ValueError(
+            "Không tìm thấy link bài học nào khớp mẫu đã cho trên trang mục lục này. "
+            "Thử kiểm tra lại link hoặc mẫu link (regex)."
+        )
+
+    os.makedirs(data_dir, exist_ok=True)
+    errors = []
+    ok_count = 0
+
+    for i, (title, url) in enumerate(links):
+        try:
+            page_title, text = fetch_url_as_text(url)
+            fname = safe_filename_from_url(url, page_title or title)
+            fpath = os.path.join(data_dir, fname)
+            base, ext = os.path.splitext(fname)
+            n = 2
+            while os.path.exists(fpath):
+                fpath = os.path.join(data_dir, f"{base}_{n}{ext}")
+                n += 1
+            with open(fpath, "w", encoding="utf-8") as out:
+                out.write(text)
+            ok_count += 1
+        except Exception as e:
+            errors.append((title or url, str(e)))
+
+        if progress_callback:
+            progress_callback(i + 1, len(links), title)
+        time.sleep(delay)  # lịch sự với server, tránh gửi request quá nhanh liên tục
+
+    num_chunks = build_vectorstore(client, data_dir, embeddings_file, chunks_file)
+    return ok_count, num_chunks, errors
 
 
 # ---------- 2. CHIA NHỎ VĂN BẢN (CHUNKING) ----------

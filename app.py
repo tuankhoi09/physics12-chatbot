@@ -30,6 +30,18 @@ import school
 import tts
 import mindmap
 import youtube_utils
+import simulations
+
+def _load_quiz_json(raw: str):
+    """Đọc JSON trắc nghiệm; tự sửa gạch chéo ngược của LaTeX (\\frac, \\lambda...) nếu JSON lỗi."""
+    match = re.search(r"\[.*\]", raw, re.DOTALL)  # phòng khi Gemini lỡ thêm chữ thừa quanh JSON
+    text = match.group(0) if match else raw
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        fixed = re.sub(r'\\(?!["\\/]|u[0-9a-fA-F]{4})', r'\\\\', text)
+        return json.loads(fixed)
+
 
 load_dotenv()  # đọc file .env để lấy GEMINI_API_KEY
 
@@ -159,6 +171,137 @@ with st.sidebar:
         kind, message = st.session_state["process_result"]
         (st.success if kind == "success" else st.warning)(message)
 
+    with st.expander("🌐 Lấy nội dung từ link trang web"):
+        st.caption(
+            "Dán link 1 trang web công khai (bài viết, tài liệu lý thuyết...) - app sẽ tự "
+            "tải và bóc tách nội dung chính thành tài liệu, không cần tải file về tay. "
+            "Chỉ lấy được trang HTML thường, không đăng nhập, không dùng JavaScript để "
+            "hiện nội dung."
+        )
+        url_input = st.text_input("Link trang web", placeholder="https://...", key="url_input")
+        if st.button("📥 Lấy nội dung từ link này"):
+            if not url_input.strip():
+                st.warning("Chưa nhập link.")
+            else:
+                with st.spinner("Đang tải và đọc nội dung trang..."):
+                    try:
+                        title, text = rag_utils.fetch_url_as_text(url_input.strip())
+                        os.makedirs(DATA_DIR, exist_ok=True)
+                        fname = rag_utils.safe_filename_from_url(url_input.strip(), title)
+                        fpath = os.path.join(DATA_DIR, fname)
+                        base, ext = os.path.splitext(fname)
+                        i = 2
+                        while os.path.exists(fpath):  # tránh ghi đè nếu lỡ lấy trùng tên
+                            fpath = os.path.join(DATA_DIR, f"{base}_{i}{ext}")
+                            i += 1
+                        with open(fpath, "w", encoding="utf-8") as out:
+                            out.write(text)
+
+                        n = rag_utils.build_vectorstore(client, DATA_DIR, EMBEDDINGS_FILE, CHUNKS_FILE)
+                        st.session_state["process_result"] = (
+                            "success" if n > 0 else "warning",
+                            f'Đã lấy xong "{title}" và cập nhật tài liệu ({n} đoạn).'
+                            if n > 0 else f'Đã lưu "{title}" nhưng không trích được nội dung nào.',
+                        )
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Không lấy được nội dung từ link này.\n\n(Chi tiết: {e})")
+
+    with st.expander("🕷️ Tự động lấy TOÀN BỘ bài học từ 1 trang mục lục"):
+        st.caption(
+            "Dùng cho trang kiểu \"tổng hợp lý thuyết\": 1 trang mục lục chứa link tới "
+            "rất nhiều bài học con. Dán link trang mục lục, app sẽ tự tìm mọi link bài "
+            "học khớp đúng mẫu bên dưới rồi lấy nội dung từng bài, gộp hết vào tài liệu. "
+            "Có thể mất vài phút nếu nhiều bài (mỗi bài phải tải trang + tạo embedding)."
+        )
+        index_url_input = st.text_input(
+            "Link trang mục lục",
+            value=st.session_state.get(
+                "crawl_index_url",
+                "https://vietjack.com/vat-ly-lop-12/tong-hop-ly-thuyet-vat-li-lop-12.jsp",
+            ),
+            key="crawl_index_url",
+        )
+        pattern_input = st.text_input(
+            "Mẫu link bài học (regex, khớp phần URL)",
+            value=st.session_state.get("crawl_pattern", r"/ly-thuyet-bai-\d+-[^/]+\.jsp$"),
+            key="crawl_pattern",
+            help=(
+                "Chỉ những link có URL khớp mẫu này mới được coi là 1 bài học và lấy về - "
+                "các link menu/quảng cáo/trang tổng quan chương sẽ tự bị loại. Mẫu mặc định "
+                "khớp đúng kiểu link bài học trên vietjack.com (ví dụ "
+                "'.../ly-thuyet-bai-1-cau-truc-cua-chat-su-chuyen-the.jsp'). Đổi lại nếu dùng "
+                "trang khác có khuôn dạng link khác."
+            ),
+        )
+
+        if st.button("🔍 Xem trước danh sách bài học tìm được"):
+            if not index_url_input.strip():
+                st.warning("Chưa nhập link trang mục lục.")
+            else:
+                with st.spinner("Đang quét trang mục lục..."):
+                    try:
+                        found_links = rag_utils.crawl_lesson_links(
+                            index_url_input.strip(), pattern_input.strip()
+                        )
+                        st.session_state["crawl_preview"] = found_links
+                    except Exception as e:
+                        st.session_state["crawl_preview"] = None
+                        st.error(f"Không quét được trang mục lục này.\n\n(Chi tiết: {e})")
+
+        preview = st.session_state.get("crawl_preview")
+        if preview is not None:
+            if not preview:
+                st.warning("Không tìm thấy link bài học nào khớp mẫu trên trang này.")
+            else:
+                st.success(f"Tìm thấy {len(preview)} bài học:")
+                with st.container(height=200):
+                    for title, url in preview:
+                        st.caption(f"• {title}")
+
+                if st.button(f"📥 Lấy toàn bộ {len(preview)} bài học này", type="primary"):
+                    progress = st.progress(0.0, text="Đang lấy bài học...")
+
+                    def on_crawl_progress(done, total, current_title):
+                        progress.progress(
+                            done / total,
+                            text=f"Đang lấy bài {done}/{total}: {current_title}",
+                        )
+
+                    try:
+                        ok_count, num_chunks, errors = rag_utils.crawl_and_build(
+                            client,
+                            index_url_input.strip(),
+                            pattern_input.strip(),
+                            DATA_DIR,
+                            EMBEDDINGS_FILE,
+                            CHUNKS_FILE,
+                            progress_callback=on_crawl_progress,
+                        )
+                        progress.empty()
+                        st.session_state["crawl_preview"] = None
+
+                        msg = f"Đã lấy thành công {ok_count}/{len(preview)} bài học ({num_chunks} đoạn tài liệu)."
+                        if errors:
+                            msg += f" Có {len(errors)} bài lấy lỗi (xem chi tiết bên dưới)."
+                        st.session_state["process_result"] = (
+                            "success" if ok_count > 0 else "warning", msg,
+                        )
+                        if errors:
+                            st.session_state["crawl_errors"] = errors
+                        st.rerun()
+                    except Exception as e:
+                        progress.empty()
+                        st.error(f"Không lấy được bài học nào.\n\n(Chi tiết: {e})")
+
+        if st.session_state.get("crawl_errors"):
+            with st.expander(f"⚠️ {len(st.session_state['crawl_errors'])} bài lấy lỗi"):
+                for title, err in st.session_state["crawl_errors"]:
+                    st.caption(f"• {title}: {err}")
+                if st.button("Đóng danh sách lỗi này"):
+                    st.session_state["crawl_errors"] = None
+                    st.rerun()
+
     existing_files = []
     if os.path.isdir(DATA_DIR):
         existing_files = sorted(
@@ -206,7 +349,7 @@ with st.sidebar:
 
     if st.session_state.get("messages"):
         chat_text = "\n\n".join(
-            f"{'Bạn' if m['role'] == 'user' else 'Mình (Chatbot nhóm 1)'}: {m['content']}"
+            f"{'Bạn' if m['role'] == 'user' else 'Mình'}: {m['content']}"
             for m in st.session_state.messages
         )
         st.download_button(
@@ -320,6 +463,7 @@ def render_qna_mode():
             st.markdown(msg["content"])
             if msg["role"] != "user":
                 tts.speak_button(msg["content"], key=f"qna_hist_{i}")
+                simulations.suggest_button(msg["content"], key=f"qna_{i}")
             if msg.get("sources"):
                 with st.expander("📎 Nguồn tài liệu đã tham khảo"):
                     for s in msg["sources"]:
@@ -464,9 +608,7 @@ def _generate_quiz(client, topic: str):
         config=types.GenerateContentConfig(temperature=0.4, max_output_tokens=1500),
     )
     raw = response.text.strip()
-    match = re.search(r"\[.*\]", raw, re.DOTALL)  # phòng khi Gemini lỡ thêm chữ thừa quanh JSON
-    quiz = json.loads(match.group(0) if match else raw)
-    return quiz
+    return _load_quiz_json(raw)
 
 
 def _render_quiz():
@@ -665,6 +807,7 @@ def render_tutor_mode():
             st.markdown(msg["content"])
             if msg["role"] != "user":
                 tts.speak_button(msg["content"], key=f"hist_{i}")
+                simulations.suggest_button(msg["content"], key=f"tutor_{i}")
 
     student_reply = st.chat_input("Trả lời Gia sư...", key="tutor_input")
     if student_reply:
@@ -1025,8 +1168,7 @@ def render_teacher_class_mode():
                         config=types.GenerateContentConfig(temperature=0.4, max_output_tokens=2500),
                     )
                     raw = response.text.strip()
-                    match = re.search(r"\[.*\]", raw, re.DOTALL)
-                    quiz = json.loads(match.group(0) if match else raw)
+                    quiz = _load_quiz_json(raw)
 
                     school.create_assignment(
                         class_id=selected_class_id,
@@ -1150,10 +1292,12 @@ def render_teacher_progress_mode():
 
 st.title("⚛️ Trợ lý học Vật lý 12")
 
-tab_qna, tab_tutor, tab_solve = st.tabs(["💬 Hỏi đáp", "🎓 Gia sư AI", "📷 Giải đề từ ảnh"])
+tab_qna, tab_tutor, tab_solve, tab_sim = st.tabs(["💬 Hỏi đáp", "🎓 Gia sư AI", "📷 Giải đề từ ảnh", "🧪 Mô phỏng"])
 with tab_qna:
     render_qna_mode()
 with tab_tutor:
     render_tutor_mode()
 with tab_solve:
     render_solve_mode()
+with tab_sim:
+    simulations.render_tab()
